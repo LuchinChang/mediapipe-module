@@ -1,0 +1,4 @@
+__pyccache__/
+*.pyc
+.DS_Store
+.vscode/

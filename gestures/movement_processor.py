@@ -4,6 +4,60 @@ Movement gesture processor - Left Hand Y Position
 from typing import Dict, Optional
 from .base_gesture import BaseGesture
 
+class LeftHandXMovement(BaseGesture):
+    """
+    Tracks continuous left hand X position (horizontal movement)
+    """
+
+    def __init__(self):
+        """Initialize left hand X movement gesture"""
+        super().__init__("left_hand_x", "movement")
+        self.current_value = 0.0
+
+    def process(self, features: Dict, timestamp: float) -> Optional[Dict]:
+        """
+        Process left hand X position
+
+        Args:
+            features: Dictionary with extracted features including 'wrist_x'
+            timestamp: Current timestamp in seconds
+
+        Returns:
+            Dictionary with movement data:
+            {
+                'type': 'movement',
+                'name': 'left_hand_x',
+                'value': float (0-1),
+                'timestamp': float
+            }
+        """
+        if not self.enabled:
+            return None
+
+        if not features.get('hand_visible', False):
+            # Hand not visible, return last known value
+            return {
+                'type': 'movement',
+                'name': self.name,
+                'value': self.current_value,
+                'timestamp': timestamp
+            }
+
+        # Get wrist X coordinate (already normalized 0-1 by MediaPipe)
+        wrist_x = features.get('wrist_x', 0.0)
+
+        # Ensure value is in 0-1 range
+        wrist_x = max(0.0, min(1.0, wrist_x))
+
+        self.current_value = wrist_x
+
+        return {
+            'type': 'movement',
+            'name': self.name,
+            'value': self.current_value,
+            'timestamp': timestamp
+        }
+
 class LeftHandYMovement(BaseGesture):
     """Tracks continuous left hand Y position (vertical movement)"""
     

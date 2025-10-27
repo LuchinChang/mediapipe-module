@@ -1,29 +1,32 @@
 """
 Feature Extractor - Main coordinator for feature extraction
 """
-
 from typing import Optional, Dict
 from .hand_features import HandFeatures
-
+from .head_features import HeadFeatures
 
 class FeatureExtractor:
-    """
-    Main coordinator for feature extraction
-    """
+    """Main coordinator for feature extraction"""
     
     def __init__(self):
-        """Initialize feature extractor"""
         self.hand_features = HandFeatures()
+        self.head_features = HeadFeatures()
     
     def extract(self, filtered_landmarks: Optional[Dict]) -> Dict:
         """
         Extract all features from filtered landmarks
         
         Args:
-            filtered_landmarks: Dictionary with format:
-                {'left_hand': [(x, y, z), ...] or None}
+            filtered_landmarks: {
+                'left_hand': [...] or None,
+                'right_hand': [...] or None,
+                'face': [...] or None
+            }
         
         Returns:
-            Dictionary with all extracted features
+            Combined feature dictionary
         """
-        return self.hand_features.extract(filtered_landmarks)
+        features = self.hand_features.extract(filtered_landmarks)
+        head_features = self.head_features.extract(filtered_landmarks)
+        features.update(head_features)
+        return features

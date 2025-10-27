@@ -11,6 +11,9 @@ mediapipe:
     model_complexity: 1
     min_detection_confidence: 0.5
     min_tracking_confidence: 0.5
+  face_mesh:
+    min_detection_confidence: 0.5
+    min_tracking_confidence: 0.5
 
 filtering:
   enabled: true
@@ -21,15 +24,54 @@ filtering:
     d_cutoff: 1.0
 
 gestures:
+  # Left hand movements
   left_hand_x:
     enabled: true
     type: "movement"
+  left_hand_y:
+    enabled: true
+    type: "movement"
+  left_hand_z:
+    enabled: true
+    type: "movement"
+  left_hand_pinch:
+    enabled: true
+    type: "movement"
   
+  # Right hand movements
+  right_hand_x:
+    enabled: true
+    type: "movement"
+  right_hand_y:
+    enabled: true
+    type: "movement"
+  right_hand_z:
+    enabled: true
+    type: "movement"
+  right_hand_pinch:
+    enabled: true
+    type: "movement"
+  
+  # Both hands
+  hand_distance:
+    enabled: true
+    type: "movement"
+  
+  # Head movements
+  head_x:
+    enabled: true
+    type: "movement"
+  head_y:
+    enabled: true
+    type: "movement"
+  
+  # State gestures
   left_hand_finger_count:
     enabled: true
     type: "state"
     hysteresis_ms: 200
   
+  # Event gestures
   left_hand_fist_close:
     enabled: true
     type: "event"

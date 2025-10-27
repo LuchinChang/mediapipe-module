@@ -1,5 +1,5 @@
 """
-MediaPipe Hands interface for gesture recognition
+MediaPipe interface for gesture recognition
 """
 
 import mediapipe as mp
@@ -14,13 +14,11 @@ logger = logging.getLogger(__name__)
 
 
 class MediaPipeManager:
-    """
-    Wrapper for MediaPipe Hands tracking
-    """
+    """Wrapper for MediaPipe Hands and Face Mesh tracking"""
     
     def __init__(self, config: dict):
         """
-        Initialize MediaPipe Hands
+        Initialize MediaPipe Hands and Face Mesh
         
         Args:
             config: Configuration dictionary with camera and mediapipe settings
@@ -43,10 +41,23 @@ class MediaPipeManager:
         self.mp_hands = mp.solutions.hands
         self.hands = self.mp_hands.Hands(
             static_image_mode=hands_config.get('static_image_mode', False),
-            max_num_hands=hands_config.get('max_num_hands', 1),
+            max_num_hands=2,  # Track both hands
             model_complexity=hands_config.get('model_complexity', 1),
             min_detection_confidence=hands_config.get('min_detection_confidence', 0.5),
             min_tracking_confidence=hands_config.get('min_tracking_confidence', 0.5)
+        )
+        
+        # Initialize MediaPipe Face Mesh
+        face_config = config.get('mediapipe', {}).get('face_mesh', {})
+        logger.info("Initializing MediaPipe Face Mesh...")
+        
+        self.mp_face_mesh = mp.solutions.face_mesh
+        self.face_mesh = self.mp_face_mesh.FaceMesh(
+            static_image_mode=False,
+            max_num_faces=1,
+            refine_landmarks=False,
+            min_detection_confidence=face_config.get('min_detection_confidence', 0.5),
+            min_tracking_confidence=face_config.get('min_tracking_confidence', 0.5)
         )
         
         self.last_detection_time = None
@@ -56,68 +67,80 @@ class MediaPipeManager:
         if not self.camera.initialize():
             raise RuntimeError("Failed to initialize camera")
     
-    def get_frame(self) -> Tuple[Optional[np.ndarray], Optional[Dict], Optional[str]]:
+    def get_frame(self) -> Tuple[Optional[np.ndarray], Optional[Dict]]:
         """
-        Get a frame and extract hand landmarks
+        Get a frame and extract hand and face landmarks
         
         Returns:
-            Tuple of (image, landmarks_dict, handedness)
+            Tuple of (image, landmarks_dict)
             landmarks_dict format: {
-                'left_hand': [(x, y, z), ...] or None
+                'left_hand': [(x, y, z), ...] or None,
+                'right_hand': [(x, y, z), ...] or None,
+                'face': [(x, y, z), ...] or None
             }
         """
-        # Read frame from camera
         success, image = self.camera.read_frame()
         if not success or image is None:
-            return None, None, None
+            return None, None
         
-        # Process with MediaPipe
         try:
-            # To improve performance, mark the image as not writeable
             image.flags.writeable = False
-            results = self.hands.process(image)
+            
+            # Process hands
+            hands_results = self.hands.process(image)
+            
+            # Process face
+            face_results = self.face_mesh.process(image)
+            
             image.flags.writeable = True
             
-            # Extract landmarks
-            landmarks_dict = {'left_hand': None}
-            handedness = None
+            # Initialize landmarks dict
+            landmarks_dict = {
+                'left_hand': None,
+                'right_hand': None,
+                'face': None
+            }
             
-            if results.multi_hand_landmarks and results.multi_handedness:
-                # Get the first hand
-                hand_landmarks = results.multi_hand_landmarks[0]
-                hand_handedness = results.multi_handedness[0]
+            # Extract hand landmarks
+            if hands_results.multi_hand_landmarks and hands_results.multi_handedness:
+                for hand_landmarks, hand_handedness in zip(
+                    hands_results.multi_hand_landmarks,
+                    hands_results.multi_handedness
+                ):
+                    handedness = hand_handedness.classification[0].label.lower()
+                    
+                    landmarks = [
+                        (lm.x, lm.y, lm.z) for lm in hand_landmarks.landmark
+                    ]
+                    
+                    if handedness == 'left':
+                        landmarks_dict['left_hand'] = landmarks
+                    elif handedness == 'right':
+                        landmarks_dict['right_hand'] = landmarks
                 
-                # Determine if it's left or right hand
-                handedness = hand_handedness.classification[0].label.lower()  # 'left' or 'right'
-                
-                # Extract landmarks as list of tuples
-                landmarks = []
-                for landmark in hand_landmarks.landmark:
-                    landmarks.append((landmark.x, landmark.y, landmark.z))
-                
-                # Store in dict (we're only tracking left hand for now)
-                if handedness == 'left':
-                    landmarks_dict['left_hand'] = landmarks
-                    self.last_detection_time = time.time()
-                    self.tracking_lost_count = 0
-                else:
-                    # Right hand detected but we're only tracking left
-                    landmarks_dict['left_hand'] = None
+                self.last_detection_time = time.time()
+                self.tracking_lost_count = 0
             else:
-                # No hand detected
                 self.tracking_lost_count += 1
-                if self.tracking_lost_count % 30 == 1:  # Log every 30 frames
-                    logger.debug("Hand tracking lost")
             
-            return image, landmarks_dict, handedness
+            # Extract face landmarks
+            if face_results.multi_face_landmarks:
+                face_landmarks = face_results.multi_face_landmarks[0]
+                landmarks_dict['face'] = [
+                    (lm.x, lm.y, lm.z) for lm in face_landmarks.landmark
+                ]
+            
+            return image, landmarks_dict
             
         except Exception as e:
             logger.error(f"MediaPipe processing error: {e}")
-            return image, None, None
+            return image, None
     
     def release(self):
         """Release resources"""
         if self.hands:
             self.hands.close()
+        if self.face_mesh:
+            self.face_mesh.close()
         self.camera.release()
         logger.info("MediaPipe manager released")

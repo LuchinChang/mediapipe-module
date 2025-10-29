@@ -71,6 +71,12 @@ gestures:
     type: "state"
     hysteresis_ms: 200
   
+  # State gestures
+  right_hand_finger_count:
+    enabled: true
+    type: "state"
+    hysteresis_ms: 200
+
   # Hand event gestures
   left_hand_fist_close:
     enabled: true
@@ -87,43 +93,14 @@ gestures:
   left_hand_pinch_event:
     enabled: true
     type: "event"
-    threshold_distance: 0.04
+    threshold_distance: 0.08
     hold_time_ms: 100
     cooldown_ms: 500
   
   right_hand_pinch_event:
     enabled: true
     type: "event"
-    threshold_distance: 0.04
-    hold_time_ms: 100
-    cooldown_ms: 500
-  
-  hands_clap:
-    enabled: true
-    type: "event"
-    threshold_distance: 0.15
-    hold_time_ms: 100
-    cooldown_ms: 500
-  
-  left_hand_wave:
-    enabled: true
-    type: "event"
-    min_wave_count: 2
-    max_wave_time_ms: 1500
-    cooldown_ms: 500
-  
-  # Face event gestures
-  left_eye_wink:
-    enabled: false
-    type: "event"
-    close_threshold: 0.5
-    hold_time_ms: 100
-    cooldown_ms: 500
-  
-  right_eye_wink:
-    enabled: false
-    type: "event"
-    close_threshold: 1
+    threshold_distance: 0.08
     hold_time_ms: 100
     cooldown_ms: 500
   

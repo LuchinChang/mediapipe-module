@@ -9,24 +9,26 @@ import time
 from pathlib import Path
 from typing import Optional, Callable, Dict
 
+from common.types import Hand
 from core import MediaPipeManager
 from filtering import FilterManager
 from features import FeatureExtractor
 from gestures import (
-    LeftHandXMovement,
-    LeftHandYMovement,
-    RightHandXMovement,
-    RightHandYMovement,
-    LeftHandPinchMovement,
-    RightHandPinchMovement,
+    HandXMovement,
+    HandYMovement,
+    HandPinchMovement,
     HandDistanceMovement,
     HeadYMovement,
     HeadXMovement,
     HandZMovement,
-    LeftHandFingerCountState,
-    LeftHandFistCloseEvent
+    HandFingerCountState,
+    HandFistCloseEvent,
+    HandPinchEvent,
+    EyebrowFlashEvent,
+    MouthOpenEvent
 )
 from output import OutputManager
+
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,9 +47,9 @@ class GestureTracker:
         
         # Initialize components
         self.mediapipe_manager = MediaPipeManager(self.config)
-        self.filter_manager = FilterManager(self.config)
+        self.filter_manager    = FilterManager(self.config)
         self.feature_extractor = FeatureExtractor()
-        self.output_manager = OutputManager(self.config)
+        self.output_manager    = OutputManager(self.config)
         
         # Initialize gestures
         self.gestures = self._initialize_gestures()
@@ -56,7 +58,9 @@ class GestureTracker:
         # Processing loop control
         self.running = False
         self.processing_thread: Optional[threading.Thread] = None
-    
+        
+        logger.info(f"Eyebrow flash config: {self.config.get('gestures', {}).get('eyebrow_flash', {})}")
+
     def _initialize_gestures(self) -> Dict:
         """Initialize all gesture processors based on config"""
         gestures = {}
@@ -64,38 +68,83 @@ class GestureTracker:
         
         # Movement gestures
         movement_gestures = {
-            'left_hand_x': LeftHandXMovement,
-            'left_hand_y': LeftHandYMovement,
-            'right_hand_x': RightHandXMovement,
-            'right_hand_y': RightHandYMovement,
-            'left_hand_pinch': LeftHandPinchMovement,
-            'right_hand_pinch': RightHandPinchMovement,
-            'hand_distance': HandDistanceMovement,
-            'head_y': HeadYMovement,
-            'head_x': HeadXMovement,
+            'left_hand_x': HandXMovement(Hand.LEFT),
+            'left_hand_y': HandYMovement(Hand.LEFT),
+            'right_hand_x': HandXMovement(Hand.RIGHT),
+            'right_hand_y': HandYMovement(Hand.RIGHT),
+            'left_hand_z': HandZMovement(Hand.LEFT),
+            'right_hand_z': HandZMovement(Hand.RIGHT),
+            'left_hand_pinch': HandPinchMovement(Hand.LEFT),
+            'right_hand_pinch': HandPinchMovement(Hand.RIGHT),
+            'hand_distance': HandDistanceMovement(),
+            'head_y': HeadYMovement(),
+            'head_x': HeadXMovement(),
         }
         
         for name, gesture_class in movement_gestures.items():
-            if gesture_config.get(name, {}).get('enabled', True):
-                gestures[name] = gesture_class()
-        
-        # Hand Z movements (left and right)
-        if gesture_config.get('left_hand_z', {}).get('enabled', True):
-            gestures['left_hand_z'] = HandZMovement('left')
-        if gesture_config.get('right_hand_z', {}).get('enabled', True):
-            gestures['right_hand_z'] = HandZMovement('right')
+            if gesture_config[name]["enabled"]:
+                gestures[name] = gesture_class
         
         # State gestures
-        if gesture_config.get('left_hand_finger_count', {}).get('enabled', True):
+        if gesture_config['left_hand_finger_count']['enabled']:
             hysteresis = gesture_config.get('left_hand_finger_count', {}).get('hysteresis_ms', 200)
-            gestures['left_hand_finger_count'] = LeftHandFingerCountState(hysteresis)
+            gestures['left_hand_finger_count'] = HandFingerCountState(hand=Hand.LEFT, hysteresis_ms=hysteresis)
+            
+        if gesture_config['right_hand_finger_count']['enabled']:
+            hysteresis = gesture_config.get('right_hand_finger_count', {}).get('hysteresis_ms', 200)
+            gestures['right_hand_finger_count'] = HandFingerCountState(hand=Hand.RIGHT, hysteresis_ms=hysteresis)
         
-        # Event gestures
-        if gesture_config.get('left_hand_fist_close', {}).get('enabled', True):
-            fist_config = gesture_config.get('left_hand_fist_close', {})
-            gestures['left_hand_fist_close'] = LeftHandFistCloseEvent(
-                fist_config.get('hold_time_ms', 100),
-                fist_config.get('cooldown_ms', 500)
+        # Event gestures - Hand fist close
+        if gesture_config["left_hand_fist_close"]["enabled"]:
+            cfg = gesture_config["left_hand_fist_close"]
+            gestures['left_hand_fist_close'] = HandFistCloseEvent(
+                hand=Hand.LEFT,                
+                hold_time_ms=cfg.get('hold_time_ms', 100),
+                cooldown_ms=cfg.get('cooldown_ms', 500)
+            )
+        
+        if gesture_config["right_hand_fist_close"]["enabled"]:
+            cfg = gesture_config["right_hand_fist_close"]
+            gestures['right_hand_fist_close'] = HandFistCloseEvent(
+                hand=Hand.RIGHT,
+                hold_time_ms=cfg.get('hold_time_ms', 100),
+                cooldown_ms=cfg.get('cooldown_ms', 500)
+            )
+        
+        # Event gestures - Hand pinch
+        if gesture_config["left_hand_pinch_event"]["enabled"]:
+            cfg = gesture_config["left_hand_pinch_event"]
+            gestures['left_hand_pinch_event'] = HandPinchEvent(
+                hand=Hand.LEFT,
+                threshold=cfg.get('threshold_distance', 0.25),
+                hold_time_ms=cfg.get('hold_time_ms', 100),
+                cooldown_ms=cfg.get('cooldown_ms', 500)
+            )
+        
+        if gesture_config.get('right_hand_pinch_event', {}).get('enabled', True):
+            cfg = gesture_config.get('right_hand_pinch_event', {})
+            gestures['right_hand_pinch_event'] = HandPinchEvent(
+                hand=Hand.RIGHT,
+                threshold=cfg.get('threshold_distance', 0.25),
+                hold_time_ms=cfg.get('hold_time_ms', 100),
+                cooldown_ms=cfg.get('cooldown_ms', 500)
+            )
+        
+        # Event gestures - Face expressions
+        if gesture_config.get('eyebrow_flash', {}).get('enabled', True):
+            cfg = gesture_config.get('eyebrow_flash', {})
+            gestures['eyebrow_flash'] = EyebrowFlashEvent(
+                cfg.get('raise_threshold', 0.02),
+                cfg.get('hold_time_ms', 100),
+                cfg.get('cooldown_ms', 500)
+            )
+        
+        if gesture_config.get('mouth_open', {}).get('enabled', True):
+            cfg = gesture_config.get('mouth_open', {})
+            gestures['mouth_open'] = MouthOpenEvent(
+                cfg.get('open_threshold', 0.2),
+                cfg.get('hold_time_ms', 100),
+                cfg.get('cooldown_ms', 500)
             )
         
         return gestures
@@ -145,7 +194,7 @@ class GestureTracker:
             try:
                 timestamp = time.time()
                 
-                # Get frame from MediaPipe (now includes both hands and face)
+                # Get frame from MediaPipe
                 image, raw_landmarks = self.mediapipe_manager.get_frame()
                 
                 # Apply filtering
@@ -153,8 +202,8 @@ class GestureTracker:
                     timestamp, raw_landmarks
                 )
                 
-                # Extract features (handles both hands and head)
-                features = self.feature_extractor.extract(filtered_landmarks)
+                # Extract features
+                features = self.feature_extractor.extract_typed(filtered_landmarks)
                 
                 # Process each gesture
                 for gesture in self.gestures.values():

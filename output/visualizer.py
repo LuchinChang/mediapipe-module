@@ -1,19 +1,20 @@
 """
-Real-time visualization for gesture tracking
+Real-time visualization for gesture tracking with MediaPipe landmarks
 """
 
 import cv2
 import numpy as np
 import time
-from dataclasses import dataclass, field
 from typing import Dict
+from dataclasses import dataclass
+import mediapipe as mp
 
 
 @dataclass
 class VisualizationConfig:
     """Configuration for visualization"""
     WINDOW_NAME: str = "Concordia Gesture Tracker"
-    FLIP_HORIZONTAL: bool = True
+    FLIP_HORIZONTAL: bool = False
     
     # Colors
     COLOR_GREEN: tuple = (0, 255, 0)
@@ -24,32 +25,40 @@ class VisualizationConfig:
     COLOR_MAGENTA: tuple = (255, 0, 255)
     COLOR_WHITE: tuple = (255, 255, 255)
     COLOR_BLACK: tuple = (0, 0, 0)
+    COLOR_GRAY: tuple = (200, 200, 200)
+    COLOR_DARK_GRAY: tuple = (50, 50, 50)
+    COLOR_SIDEBAR_BG: tuple = (20, 20, 20)
+    COLOR_TITLE: tuple = (100, 200, 255)
+    COLOR_EVENT_FADE: tuple = (255, 100, 100)
     
     FONT: int = cv2.FONT_HERSHEY_SIMPLEX
-    FONT_SCALE: float = 0.4
-    FONT_SCALE_LARGE: float = 0.7
+    FONT_SCALE_TITLE: float = 0.6
+    FONT_SCALE_SECTION: float = 0.5
+    FONT_SCALE_NORMAL: float = 0.4
+    FONT_SCALE_SMALL: float = 0.35
     FONT_THICKNESS: int = 1
-    MARGIN: int = 10
+    FONT_THICKNESS_TITLE: int = 2
+    
+    SIDEBAR_WIDTH: int = 280
+    SIDEBAR_ALPHA: float = 0.85
+    MARGIN: int = 5
 
 
 class GestureVisualizer:
-    """Real-time visualization of all gesture tracking"""
+    """Compact real-time visualization with landmarks"""
     
     def __init__(self, gesture_tracker, config=None):
         self.config = config or VisualizationConfig()
         self.tracker = gesture_tracker
+        self.mp_hands = mp.solutions.hands
+        self.mp_face = mp.solutions.face_mesh
+        self.mp_draw = mp.solutions.drawing_utils
+        self.mp_draw_styles = mp.solutions.drawing_styles
         
-        # Track all gesture values
-        self.values: Dict[str, float] = {
-            'left_hand_x': 0.0, 'left_hand_y': 0.0, 'left_hand_z': 0.0,
-            'right_hand_x': 0.0, 'right_hand_y': 0.0, 'right_hand_z': 0.0,
-            'left_hand_pinch': 0.0, 'right_hand_pinch': 0.0,
-            'hand_distance': 0.0, 'head_x': 0.5, 'head_y': 0.5,
-            'left_hand_finger_count': 0
-        }
-        
-        self.last_event_time = 0
-        self.event_display_duration = 0.5
+        # Compact value tracking
+        self.values: Dict[str, float] = {}
+        self.events: list = []  # Recent events [(name, timestamp), ...]
+        self.event_history_length = 5
         
         # Register callbacks
         self.tracker.on_movement(self._on_movement)
@@ -57,8 +66,7 @@ class GestureVisualizer:
         self.tracker.on_event(self._on_event)
         
         self.camera = self.tracker.mediapipe_manager.camera
-        print("✅ Visualizer initialized")
-    
+        
     def _on_movement(self, data):
         self.values[data['name']] = data['value']
     
@@ -67,192 +75,137 @@ class GestureVisualizer:
     
     def _on_event(self, data):
         if data.get('triggered'):
-            self.last_event_time = time.time()
+            self.events.insert(0, (data['name'], time.time()))
+            self.events = self.events[:self.event_history_length]
     
-    def draw_text_bg(self, img, text, pos, scale=None, color=None):
-        """Draw text with background"""
-        scale = scale or self.config.FONT_SCALE
-        color = color or self.config.COLOR_WHITE
-        x, y = pos
+    def draw_landmarks(self, frame, landmarks_dict):
+        """Draw MediaPipe landmarks on frame"""
+        if not landmarks_dict:
+            return
         
-        (w, h), baseline = cv2.getTextSize(
-            text, self.config.FONT, scale, self.config.FONT_THICKNESS
-        )
+        h, w = frame.shape[:2]
         
-        cv2.rectangle(img, (x-2, y-h-2), (x+w+2, y+baseline+2),
-                     self.config.COLOR_BLACK, -1)
-        cv2.putText(img, text, (x, y), self.config.FONT, scale,
-                   color, self.config.FONT_THICKNESS)
-        return y + h + baseline + 8
-    
-    def draw_bar(self, img, value, pos, width=200, height=20, 
-                 label="", color=None):
-        """Draw horizontal progress bar"""
-        color = color or self.config.COLOR_BLUE
-        x, y = pos
+        # Draw hands
+        for hand_key in ['left_hand', 'right_hand']:
+            hand_lms = landmarks_dict.get(hand_key)
+            if hand_lms:
+                from mediapipe.framework.formats import landmark_pb2
+                
+                landmark_list = landmark_pb2.NormalizedLandmarkList()
+                for lm in hand_lms:
+                    landmark = landmark_list.landmark.add()
+                    landmark.x = lm[0]
+                    landmark.y = lm[1]
+                    landmark.z = lm[2]
+                
+                self.mp_draw.draw_landmarks(
+                    frame, landmark_list, self.mp_hands.HAND_CONNECTIONS,
+                    self.mp_draw_styles.get_default_hand_landmarks_style(),
+                    self.mp_draw_styles.get_default_hand_connections_style()
+                )
         
-        if label:
-            y = self.draw_text_bg(img, label, (x, y-5), 
-                                 scale=self.config.FONT_SCALE)
-        
-        # Border
-        cv2.rectangle(img, (x, y), (x+width, y+height),
-                     self.config.COLOR_WHITE, 1)
-        
-        # Fill
-        fill = int(width * value)
-        if fill > 0:
-            cv2.rectangle(img, (x+1, y+1), (x+fill-1, y+height-1),
-                         color, -1)
-        
-        # Value text
-        cv2.putText(img, f"{value:.2f}", (x+width+5, y+15),
-                   self.config.FONT, 0.35, self.config.COLOR_WHITE, 1)
-        
-        return y + height + 10
-    
-    def draw_hand_panel(self, img, pos, hand='left'):
-        """Draw hand controls panel"""
-        x, y = pos
-        prefix = f"{hand}_hand"
-        color = self.config.COLOR_GREEN if hand == 'left' else self.config.COLOR_CYAN
-        
-        # Title
-        y = self.draw_text_bg(img, f"{hand.upper()} HAND", (x, y),
-                             scale=self.config.FONT_SCALE_LARGE, color=color)
-        
-        # X, Y, Z, Pinch
-        y = self.draw_bar(img, self.values[f'{prefix}_x'], (x, y),
-                         label="X (horiz):", color=color)
-        y = self.draw_bar(img, self.values[f'{prefix}_y'], (x, y),
-                         label="Y (vert):", color=color)
-        y = self.draw_bar(img, self.values[f'{prefix}_z'], (x, y),
-                         label="Z (depth):", color=color)
-        y = self.draw_bar(img, self.values[f'{prefix}_pinch'], (x, y),
-                         label="Pinch:", color=color)
-        
-        return y + 5
-    
-    def draw_head_panel(self, img, pos):
-        """Draw head tracking panel"""
-        x, y = pos
-        
-        y = self.draw_text_bg(img, "HEAD", (x, y),
-                             scale=self.config.FONT_SCALE_LARGE,
-                             color=self.config.COLOR_YELLOW)
-        
-        y = self.draw_bar(img, self.values['head_x'], (x, y),
-                         label="X (lateral):", color=self.config.COLOR_YELLOW)
-        y = self.draw_bar(img, self.values['head_y'], (x, y),
-                         label="Y (vertical):", color=self.config.COLOR_YELLOW)
-        
-        return y + 5
-    
-    def draw_spatial_panel(self, img, pos):
-        """Draw spatial relationships"""
-        x, y = pos
-        
-        y = self.draw_text_bg(img, "SPATIAL", (x, y),
-                             scale=self.config.FONT_SCALE_LARGE,
-                             color=self.config.COLOR_MAGENTA)
-        
-        y = self.draw_bar(img, self.values['hand_distance'], (x, y),
-                         label="Hand Dist:", color=self.config.COLOR_MAGENTA)
-        
-        return y + 5
-    
-    def draw_state_panel(self, img, pos):
-        """Draw state gestures"""
-        x, y = pos
-        count = int(self.values['left_hand_finger_count'])
-        
-        y = self.draw_text_bg(img, "STATE", (x, y),
-                             scale=self.config.FONT_SCALE_LARGE,
-                             color=self.config.COLOR_BLUE)
-        
-        # Finger indicators
-        for i in range(5):
-            fx = x + i * 25
-            color = self.config.COLOR_GREEN if i < count else self.config.COLOR_RED
-            cv2.rectangle(img, (fx, y), (fx+20, y+30), color, -1)
-            cv2.rectangle(img, (fx, y), (fx+20, y+30), 
-                         self.config.COLOR_WHITE, 1)
-        
-        cv2.putText(img, f"{count}", (x+130, y+25),
-                   self.config.FONT, 0.8, self.config.COLOR_WHITE, 2)
-        
-        return y + 40
-    
-    def draw_event_panel(self, img, pos):
-        """Draw event indicator"""
-        x, y = pos
-        elapsed = time.time() - self.last_event_time
-        
-        if elapsed < self.event_display_duration:
-            fade = 1.0 - (elapsed / self.event_display_duration)
-            pulse = int(5 * fade)
+        # Draw face landmarks (key points for tracking)
+        face_lms = landmarks_dict.get('face')
+        if face_lms and len(face_lms) >= 468:
+            # Eyes (vertical points for open/close detection)
+            eye_points = [160, 158, 153, 144,  # Left eye vertical
+                        387, 385, 380, 373]  # Right eye vertical
+            # Eyebrows
+            eyebrow_points = [70, 63, 105, 66, 107,      # Left eyebrow
+                            300, 293, 334, 296, 336]   # Right eyebrow
+            # Mouth (vertical and horizontal for aspect ratio)
+            mouth_points = [13, 14, 61, 291]  # top, bottom, left, right
+            # Nose
+            nose_points = [1]
             
-            cv2.rectangle(img, (x-pulse, y-pulse), 
-                         (x+220+pulse, y+40+pulse),
-                         self.config.COLOR_RED, 2)
+            all_points = eye_points + eyebrow_points + mouth_points + nose_points
             
-            y = self.draw_text_bg(img, "⚡ EVENT TRIGGERED ⚡", (x+10, y+25),
-                                 scale=0.5, color=self.config.COLOR_RED)
-        else:
-            y = self.draw_text_bg(img, "Event: Waiting...", (x, y+20),
-                                 color=self.config.COLOR_WHITE)
+            for idx in all_points:
+                if idx < len(face_lms):
+                    x, y = int(face_lms[idx][0] * w), int(face_lms[idx][1] * h)
+                    # Color code: yellow for eyes, cyan for eyebrows, magenta for mouth, white for nose
+                    if idx in eye_points:
+                        color = self.config.COLOR_YELLOW
+                    elif idx in eyebrow_points:
+                        color = self.config.COLOR_CYAN
+                    elif idx in mouth_points:
+                        color = self.config.COLOR_MAGENTA
+                    else:
+                        color = self.config.COLOR_WHITE
+                    cv2.circle(frame, (x, y), 2, color, -1)
         
-        return y + 10
+    def _draw_compact_section(self, frame, x, y, title, items, color):
+        """Draw a compact section with title and items"""
+        cv2.putText(frame, title, (x, y), self.config.FONT, 
+                   self.config.FONT_SCALE_SECTION, color, self.config.FONT_THICKNESS)
+        y += 18
+        
+        for label, value in items:
+            text = f"{label}: {value}"
+            cv2.putText(frame, text, (x, y), self.config.FONT, 
+                       self.config.FONT_SCALE_SMALL, self.config.COLOR_GRAY, 
+                       self.config.FONT_THICKNESS)
+            y += 16
+        
+        return y
     
     def run(self):
         """Main visualization loop"""
         print("\n" + "="*60)
-        print("Concordia Gesture Tracker")
-        print("="*60)
-        print("\nControls: Q=Quit | R=Reset | ESC=Exit")
+        print("Concordia Gesture Tracker - Press Q to quit")
         print("="*60 + "\n")
+        
+        # Create info panel image
+        info_height = 600
+        info_width = 300
         
         try:
             while True:
                 success, frame = self.camera.read_frame()
                 if not success or frame is None:
-                    time.sleep(0.1)
+                    time.sleep(0.01)
                     continue
                 
-                # Convert and flip
+                # Get landmarks
+                _, raw_landmarks = self.tracker.mediapipe_manager.get_landmarks()
+                
+                # Convert and flip camera frame
                 frame_bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
                 if self.config.FLIP_HORIZONTAL:
                     frame_bgr = cv2.flip(frame_bgr, 1)
                 
-                # Dark overlay
-                overlay = frame_bgr.copy()
-                cv2.rectangle(overlay, (0, 0), (480, frame_bgr.shape[0]),
-                             (0, 0, 0), -1)
-                frame_bgr = cv2.addWeighted(overlay, 0.7, frame_bgr, 0.3, 0)
+                # Draw landmarks on camera frame
+                if raw_landmarks:
+                    if self.config.FLIP_HORIZONTAL:
+                        flipped_lms = {}
+                        for key, lms in raw_landmarks.items():
+                            if lms:
+                                flipped_lms[key] = [(1-lm[0], lm[1], lm[2]) for lm in lms]
+                        self.draw_landmarks(frame_bgr, flipped_lms)
+                    else:
+                        self.draw_landmarks(frame_bgr, raw_landmarks)
                 
-                # Draw panels in two columns
-                m = self.config.MARGIN
+                # Update face features
+                features = self.tracker.feature_extractor.head_features.extract(
+                    {'face': raw_landmarks.get('face') if raw_landmarks else None}
+                )
+                self.values.update({
+                    'left_eye_aspect': features.get('left_eye_aspect_ratio', 0),
+                    'right_eye_aspect': features.get('right_eye_aspect_ratio', 0),
+                    'mouth_aspect': features.get('mouth_aspect_ratio', 0),
+                    'brow_height': features.get('eyebrow_height', 0),
+                })
                 
-                # Left column
-                y = m + 20
-                y = self.draw_hand_panel(frame_bgr, (m, y), 'left')
-                y += 10
-                y = self.draw_hand_panel(frame_bgr, (m, y), 'right')
+                # Create separate info panel
+                info_panel = np.zeros((info_height, info_width, 3), dtype=np.uint8)
+                info_panel[:] = self.config.COLOR_SIDEBAR_BG
+                self._draw_info_panel(info_panel)
                 
-                # Right column
-                y = m + 20
-                y = self.draw_head_panel(frame_bgr, (240, y))
-                y += 10
-                y = self.draw_spatial_panel(frame_bgr, (240, y))
-                y += 10
-                y = self.draw_state_panel(frame_bgr, (240, y))
-                y += 10
-                y = self.draw_event_panel(frame_bgr, (240, y))
-                
+                # Show both windows
                 cv2.imshow(self.config.WINDOW_NAME, frame_bgr)
+                cv2.imshow("Info Panel", info_panel)
                 
-                key = cv2.waitKey(1) & 0xFF
-                if key in [ord('q'), ord('Q'), 27]:
+                if cv2.waitKey(1) & 0xFF in [ord('q'), ord('Q'), 27]:
                     break
                 
         except KeyboardInterrupt:
@@ -260,3 +213,66 @@ class GestureVisualizer:
         finally:
             cv2.destroyAllWindows()
             print("✅ Visualization stopped")
+
+    def _draw_info_panel(self, panel):
+        """Draw info on separate panel"""
+        x, y = self.config.MARGIN, 20
+        
+        # Title
+        cv2.putText(panel, "CONCORDIA", (x, y), self.config.FONT, 
+                self.config.FONT_SCALE_TITLE, self.config.COLOR_TITLE, 
+                self.config.FONT_THICKNESS_TITLE)
+        y += 30
+        
+        # Sections (same as before but without sidebar overlay)
+        y = self._draw_compact_section(panel, x, y, "HANDS", [
+            ("L X/Y", f"{self.values.get('left_hand_x', 0):.2f} / {self.values.get('left_hand_y', 0):.2f}"),
+            ("L Z/Pinch", f"{self.values.get('left_hand_z', 0):.2f} / {self.values.get('left_hand_pinch', 0):.2f}"),
+            ("R X/Y", f"{self.values.get('right_hand_x', 0):.2f} / {self.values.get('right_hand_y', 0):.2f}"),
+            ("R Z/Pinch", f"{self.values.get('right_hand_z', 0):.2f} / {self.values.get('right_hand_pinch', 0):.2f}"),
+            ("Distance", f"{self.values.get('hand_distance', 0):.2f}"),
+        ], self.config.COLOR_GREEN)
+        
+        y += 10
+        y = self._draw_compact_section(panel, x, y, "HEAD", [
+            ("X / Y", f"{self.values.get('head_x', 0.5):.2f} / {self.values.get('head_y', 0.5):.2f}"),
+        ], self.config.COLOR_YELLOW)
+        
+        y += 10
+        y = self._draw_compact_section(panel, x, y, "FACE", [
+            ("L Eye", f"{self.values.get('left_eye_aspect', 0):.2f}"),
+            ("R Eye", f"{self.values.get('right_eye_aspect', 0):.2f}"),
+            ("Mouth", f"{self.values.get('mouth_aspect', 0):.2f}"),
+            ("Brow", f"{self.values.get('brow_height', 0):.2f}"),
+        ], self.config.COLOR_CYAN)
+        
+        y += 10
+        
+        # State
+        fingers = int(self.values.get('left_hand_finger_count', 0))
+        cv2.putText(panel, "STATE", (x, y), self.config.FONT, 
+                self.config.FONT_SCALE_SECTION, self.config.COLOR_WHITE, 
+                self.config.FONT_THICKNESS)
+        y += 20
+        for i in range(5):
+            color = self.config.COLOR_GREEN if i < fingers else self.config.COLOR_DARK_GRAY
+            cv2.rectangle(panel, (x + i*25, y), (x + i*25 + 20, y + 25), color, -1)
+            cv2.rectangle(panel, (x + i*25, y), (x + i*25 + 20, y + 25), 
+                        self.config.COLOR_WHITE, 1)
+        y += 35
+        
+        # Events
+        cv2.putText(panel, "EVENTS", (x, y), self.config.FONT, 
+                self.config.FONT_SCALE_SECTION, self.config.COLOR_EVENT_FADE, 
+                self.config.FONT_THICKNESS)
+        y += 20
+        for event_name, event_time in self.events[:3]:
+            age = time.time() - event_time
+            if age < 2.0:
+                alpha = max(0, 1.0 - age / 2.0)
+                color = (int(100 * alpha), int(100 * alpha), int(255 * alpha))
+                short_name = event_name.replace('_', ' ')[:25]
+                cv2.putText(panel, f"• {short_name}", (x, y), 
+                        self.config.FONT, self.config.FONT_SCALE_SMALL, 
+                        color, self.config.FONT_THICKNESS)
+                y += 16

@@ -5,7 +5,8 @@ A complete gesture recognition pipeline implementing Movement, State, and Event 
 using MediaPipe Hands tracking with One Euro Filter smoothing.
 """
 
-from .main import GestureTracker
+from main import GestureTracker
+from output import SimpleVisualizer
 
 __version__ = "0.1.0"
-__all__ = ["GestureTracker"]
+__all__ = ["GestureTracker", "SimpleVisualizer"]

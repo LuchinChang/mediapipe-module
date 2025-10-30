@@ -1,4 +1,4 @@
-__pyccache__/
+**__pyccache__/
 *.pyc
 .DS_Store
 .vscode/
